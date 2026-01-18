@@ -1,0 +1,215 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>F Train — Delancey St (Uptown)</title>
+  <style>
+    :root{
+      --bg:#0b1220;
+      --card:#0f1a2e;
+      --muted:#9fb0d0;
+      --text:#e9f1ff;
+      --line: rgba(255,255,255,.10);
+      --accent:#4fd1c5;
+    }
+    body{
+      margin:0;
+      min-height:100vh;
+      display:flex;
+      justify-content:center;
+      align-items:flex-start;
+      background: radial-gradient(1200px 600px at 20% -10%, rgba(79,209,197,.22), transparent 55%),
+                  radial-gradient(900px 500px at 85% 0%, rgba(99,102,241,.18), transparent 55%),
+                  var(--bg);
+      color:var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+      padding:28px;
+    }
+    .wrap{ width:100%; max-width:560px; }
+    h1{ margin:0 0 6px; font-size:28px; font-weight:900; letter-spacing:.2px; }
+    .sub{ margin:0 0 16px; color:var(--muted); font-size:14px; line-height:1.4; }
+    .card{
+      background: linear-gradient(180deg, rgba(255,255,255,.06), transparent 65%), var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding:18px;
+      box-shadow: 0 14px 40px rgba(0,0,0,.35);
+    }
+    .meta{ display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+    .pill{
+      font-size:12px;
+      color:var(--muted);
+      border:1px solid var(--line);
+      padding:6px 10px;
+      border-radius:999px;
+      background: rgba(255,255,255,.03);
+    }
+    .bigbox{
+      padding:16px;
+      border-radius:16px;
+      border:1px solid var(--line);
+      background: rgba(255,255,255,.03);
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:12px;
+    }
+    .biglabel{ color:var(--muted); font-size:12px; }
+    .bigtime{ font-size:48px; font-weight:900; letter-spacing: .5px; }
+    .right{ text-align:right; }
+    .err{
+      margin-top:12px;
+      padding:10px 12px;
+      border-radius:12px;
+      border:1px solid rgba(255,100,100,.25);
+      background: rgba(255,100,100,.10);
+      color:#ffd1d1;
+      font-size:13px;
+      white-space:pre-wrap;
+      display:none;
+    }
+    ul{ margin:12px 0 0 0; padding:0; list-style:none; }
+    li{
+      padding:12px 12px;
+      border:1px solid var(--line);
+      background: rgba(255,255,255,.03);
+      border-radius:14px;
+      margin:8px 0;
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+    }
+    .mins{ font-weight:900; color:var(--accent); font-size:18px; }
+    .small{ color:var(--muted); font-size:12px; margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>F Train — Delancey St (Uptown)</h1>
+    <p class="sub">Next trains in minutes + a live countdown for the next one.</p>
+
+    <div class="card">
+      <div class="meta">
+        <div class="pill">Auto refresh: 15s</div>
+        <div class="pill">Countdown: 1s</div>
+        <div class="pill">Status: <span id="status">—</span></div>
+        <div class="pill">Feed updated: <span id="updated">—</span></div>
+      </div>
+
+      <div id="err" class="err"></div>
+
+      <div class="bigbox">
+        <div>
+          <div class="biglabel">Next train arrives in</div>
+          <div class="bigtime" id="nextCountdown">—</div>
+        </div>
+        <div class="right">
+          <div class="biglabel">Upcoming</div>
+          <div id="nextSummary" style="color:var(--muted); font-size:13px;">—</div>
+        </div>
+      </div>
+
+      <ul id="list"></ul>
+      <div class="small" id="debug"></div>
+    </div>
+  </div>
+
+  <script>
+    let arrivalTimes = [];
+    let serverNowAtFetch = 0;
+    let clientNowAtFetch = 0;
+
+    let tickTimer = null;
+    let refreshTimer = null;
+
+    const el = (id) => document.getElementById(id);
+
+    function showError(msg) {
+      const box = el("err");
+      box.style.display = msg ? "block" : "none";
+      box.textContent = msg || "";
+    }
+
+    function fmtCountdown(secs) {
+      if (secs <= 0) return "Now";
+      const m = Math.floor(secs / 60);
+      const s = secs % 60;
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function estNow() {
+      const elapsed = Date.now() - clientNowAtFetch;
+      return Math.floor(serverNowAtFetch + elapsed / 1000);
+    }
+
+    function render() {
+      const list = el("list");
+      list.innerHTML = "";
+
+      if (!arrivalTimes.length) {
+        el("nextCountdown").textContent = "—";
+        el("nextSummary").textContent = "—";
+        return;
+      }
+
+      const now = estNow();
+      arrivalTimes = arrivalTimes.filter(t => t >= now - 5).slice(0, 5);
+      if (!arrivalTimes.length) return;
+
+      const nextSecs = Math.max(0, arrivalTimes[0] - now);
+      el("nextCountdown").textContent = fmtCountdown(nextSecs);
+
+      const minsList = arrivalTimes.map(t => Math.max(0, Math.floor((t - now) / 60)));
+      el("nextSummary").textContent = minsList.join(" • ") + " min";
+
+      minsList.forEach((m, i) => {
+        const li = document.createElement("li");
+        li.innerHTML = `<div>Train ${i+1}</div><div class="mins">${m} min</div>`;
+        list.appendChild(li);
+      });
+    }
+
+    async function fetchData() {
+      el("status").textContent = "Loading...";
+      showError("");
+
+      try {
+        const h = await fetch("/health").then(r => r.json());
+        el("updated").textContent = h.last_updated ? new Date(h.last_updated * 1000).toLocaleTimeString() : "—";
+
+        const r = await fetch("/delancey/times?limit=5");
+        if (!r.ok) throw new Error(await r.text());
+
+        const data = await r.json();
+        arrivalTimes = (data.arrival_times || []).slice();
+        serverNowAtFetch = data.server_now || Math.floor(Date.now()/1000);
+        clientNowAtFetch = Date.now();
+
+        el("debug").textContent = `stop_id: ${data.stop_id}`;
+        el("status").textContent = "OK";
+        render();
+      } catch (e) {
+        el("status").textContent = "Waiting";
+        arrivalTimes = [];
+        render();
+        showError(
+          "Waiting for arrivals...\n\nIf you just started the server, wait ~20 seconds.\n\nRaw:\n" + String(e)
+        );
+      }
+    }
+
+    function start() {
+      fetchData();
+
+      if (tickTimer) clearInterval(tickTimer);
+      tickTimer = setInterval(render, 1000);
+
+      if (refreshTimer) clearInterval(refreshTimer);
+      refreshTimer = setInterval(fetchData, 15000);
+    }
+
+    start();
+  </script>
+</body>
+</html>
